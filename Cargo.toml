@@ -1,0 +1,123 @@
+# SPDX-FileCopyrightText: 2026 The Haven Authors
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Haven crypto-core - the FRB-free, pure-Rust crypto/protocol library. A standalone answer to
+# "what is the cryptography?" with NOTHING app-specific.
+#
+# HARD INVARIANT: no `flutter_rust_bridge` dependency, ever. The one-way-dependency guard
+# (scripts/check_one_way_dep.py) and the manifest-purity guard (scripts/check_manifest_purity.py)
+# both fail CI if this is violated.
+
+[package]
+name = "crypto-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.96.0"
+description = "Haven's cryptographic core - OpenPGP (RFC 4880) and MLS-related primitives (RFC 9420), native + WASM, FRB-free."
+repository = "https://github.com/havenmessenger/crypto"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+default = []
+# The MIMI lane's rooms keep their participant list in the GroupContext's app data dictionary and change it with
+# AppDataUpdate proposals (draft-ietf-mls-extensions, draft-ietf-mimi-room-policy). Off by default: only a consumer of
+# the MIMI lane turns it on, so a build without it carries none of openmls's extensions draft.
+mimi-app-data = [
+    "openmls/extensions-draft",
+    "openmls_rust_crypto/extensions-draft",
+    "openmls_traits/extensions-draft",
+]
+# Virtual clients (draft-ietf-mls-virtual-clients): emulation groups, derivation epochs, and commits a virtual client's
+# emulators make for it. Under it openmls creates every message unconfirmed; this crate confirms each one as it creates
+# it, which is right while one emulator sends for each leaf (src/mls/single_sender.rs). openmls's draft turns on its
+# extensions draft too, so this turns on mimi-app-data. Off by default, so a build without it carries none of
+# openmls's virtual-clients draft.
+virtual-clients = [
+    "mimi-app-data",
+    "openmls/virtual-clients-draft",
+    "openmls_rust_crypto/virtual-clients-draft",
+    "openmls_traits/virtual-clients-draft",
+]
+# The did_webvh MLS credential (draft-atwood-mls-didwebvh-credential): its log verification and group rules, from the
+# draft's reference crate. The group rules keep their record in the app data dictionary, so this needs mimi-app-data.
+# Off by default.
+did-webvh = ["dep:mls-didwebvh", "mimi-app-data"]
+# Commits no room of this library makes (src/mimi/test_commits.rs), for the tests of a consumer that must refuse them.
+# Never turned on by a shipped build.
+test-helpers = []
+
+[dependencies]
+anyhow = "1.0.100"
+getrandom = { version = "0.2", features = ["js"] }
+hex = "0.4.3"
+openmls = { git = "https://github.com/openmls/openmls", rev = "ba267737b9511e538a77a41f4480fbed28ff4e83", features = ["js"] }
+openmls_rust_crypto = { git = "https://github.com/openmls/openmls", rev = "ba267737b9511e538a77a41f4480fbed28ff4e83" }
+openmls_traits = { git = "https://github.com/openmls/openmls", rev = "ba267737b9511e538a77a41f4480fbed28ff4e83" }
+serde = "1.0.228"
+serde_json = "1.0.149"
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+tls_codec = { version = "0.5", features = ["derive", "mls"] }
+chrono = { version = "0.4", features = ["clock"] }
+pgp = { version = "0.14", default-features = false, features = ["wasm"] }
+rand = { version = "0.8" }
+rand_chacha = { version = "0.3" }
+ed25519-dalek = { version = "2" }
+pbkdf2 = { version = "0.12", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+hmac = { version = "0.12", default-features = false }
+hkdf = "0.12"
+zeroize = { version = "1", features = ["derive"] }
+# `stream` is the AEAD crate's STREAM construction, which `sealed_parts` seals and opens with.
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "stream"] }
+aes = { version = "0.8", default-features = false }
+ctr = { version = "0.9", default-features = false }
+bip39 = "2.2.2"
+base64 = "0.22"
+thiserror = "2"
+spake2 = "0.4.0"
+subtle = "2"
+# HPKE called directly (src/hpke_provider.rs): PSK mode for targeted messages (RFC 9180 section 5.1.2), which
+# openmls's crypto trait does not expose, and DeriveKeyPair for the reader seal. Pinned exactly, at the release
+# openmls_rust_crypto resolves to, so a build links one HPKE stack.
+hpke-rs = { version = "=0.8.0", default-features = false, features = ["hazmat", "serialization"] }
+hpke-rs-crypto = "=0.8.0"
+hpke-rs-rust-crypto = "=0.8.0"
+# The did_webvh credential's reference crate. It is not released on crates.io yet, so it is taken from its repository
+# at one exact revision; the manifest-purity guard allows that one crate from there and nothing else.
+mls-didwebvh = { git = "https://github.com/MarkAtwood/mimid", rev = "7089317472af8ac5c1da05e36dd8f071e6c32256", optional = true }
+
+[dev-dependencies]
+# Tests drive other group members with openmls's own convenience methods. Under the virtual-clients feature openmls
+# compiles those out except with its test-utils; turned on here, for test builds only, it does not reach a library
+# build, whose sends go through src/mls/single_sender.rs.
+openmls = { git = "https://github.com/openmls/openmls", rev = "ba267737b9511e538a77a41f4480fbed28ff4e83", features = ["js", "test-utils"] }
+
+# mls-didwebvh names its did:webvh verifier by a git revision; that revision's source is the same as the crates.io
+# release, which is taken instead, so the lock holds no git source for it.
+[patch."https://github.com/MarkAtwood/crate-jmap"]
+jmap-did-types = "=0.6.2"
+
+# mls-didwebvh is taken from a fork of its repository: one commit on the revision named above that moves only the
+# workspace's exact serde_json pin to =1.0.157, which clears RUSTSEC-2026-0659 and retires the accepted exceptions for
+# RUSTSEC-2026-0649 and RUSTSEC-2026-0650; the crate's own source is unchanged. Consumers of this crate carry the same
+# patch at their own roots. scripts/check_manifest_purity.py accepts this one fork revision and no other.
+[patch."https://github.com/MarkAtwood/mimid"]
+mls-didwebvh = { git = "https://github.com/havenmessenger/mimid", rev = "829e89fcd0bb31928fdb6359b1a31f44acc34ec5" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+panic = "warn"
+missing_errors_doc = "allow"
+too_long_first_doc_paragraph = "allow"
